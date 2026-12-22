@@ -1,1 +1,9 @@
+# 札の画像と、そこから作った合成画像（著作権があるためコミットしない）
 private/
+
+node_modules/
+dist/
+*.tsbuildinfo
+
+.venv/
+__pycache__/
