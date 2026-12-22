@@ -57,6 +57,17 @@ def place_cards(args, rng: np.random.Generator) -> list[Placement]:
     return placements
 
 
+def scatter_outliers(placements: list[Placement], args, rng: np.random.Generator) -> None:
+    """選んだ札だけを、決まった量だけ大きくずらして傾ける。方向は札ごとに変える"""
+    for i in rng.choice(len(placements), args.outliers, replace=False):
+        p = placements[i]
+        direction = rng.uniform(0, 2 * np.pi)
+        shift = args.outlier_shift * np.array([np.cos(direction), np.sin(direction)])
+        p.center = p.center + shift
+        p.offset = p.offset + shift
+        p.angle_deg += args.outlier_angle * (1 if rng.random() < 0.5 else -1)
+
+
 def measure_gaps(placements: list[Placement]) -> dict[str, list[dict]]:
     """隣り合う札の隙間。傾きの影響を受けないよう、中心どうしの距離から札の大きさを引く"""
     at = {(p.row, p.col): p for p in placements}

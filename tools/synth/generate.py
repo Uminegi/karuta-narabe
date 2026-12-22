@@ -13,7 +13,7 @@ from PIL import Image
 
 from cards import load_real_cards, make_dummy_cards
 from effects import apply_effects
-from layout import CARD_ASPECT, ROWS, measure_gaps, place_cards
+from layout import CARD_ASPECT, ROWS, measure_gaps, place_cards, scatter_outliers
 from scene import BACKGROUNDS, apply, camera_homography, render_floor
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,6 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
     layout.add_argument("--pos-jitter", type=not_negative, default=0, help="札ごとの位置のばらつき（標準偏差）")
     layout.add_argument("--angle-jitter", type=not_negative, default=0, help="札ごとの傾きのばらつき（標準偏差、度）")
     layout.add_argument("--common-tilt", type=float, default=0, help="段に対する、全札共通の傾き（度）")
+    layout.add_argument("--outliers", type=int, default=0, help="大きくずらす札の枚数")
+    layout.add_argument("--outlier-shift", type=not_negative, default=0.3, help="大きくずらす札の、ずらす距離")
+    layout.add_argument("--outlier-angle", type=not_negative, default=20, help="大きくずらす札の、傾ける角度（度）")
 
     camera = parser.add_argument_group("撮り方")
     camera.add_argument("--tilt", type=float, default=0, help="真上からの傾き（度、0〜45）")
@@ -99,6 +102,8 @@ def validate(parser: argparse.ArgumentParser, args) -> None:
         parser.error("--tilt は0〜45にしてください")
     if not -1 <= args.color_temp <= 1:
         parser.error("--color-temp は-1〜1にしてください")
+    if not 0 <= args.outliers <= sum(ROWS[args.mode]):
+        parser.error("--outliers は0から札の枚数までにしてください")
     if args.fill == 0 or args.width < 1 or args.height < 1 or args.count < 1:
         parser.error("--fill, --width, --height, --count は0より大きくしてください")
     if args.jpeg_quality is not None and not 1 <= args.jpeg_quality <= 95:
@@ -134,6 +139,7 @@ def generate(args, pool: CardPool, name: str) -> Path:
 
     source, deck = pool.get(args)
     placements = place_cards(args, rng_for("layout"))
+    scatter_outliers(placements, args, rng_for("outliers"))
     if len(deck) < len(placements):
         sys.exit(f"札の画像が足りません: {len(placements)}枚必要ですが、{len(deck)}枚しかありません")
     dealt = [deck[i] for i in rng_for("deal").permutation(len(deck))[: len(placements)]]
