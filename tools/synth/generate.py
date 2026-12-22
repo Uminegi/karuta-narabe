@@ -3,8 +3,10 @@
 import argparse
 import io
 import json
+import os
 import sys
 import zlib
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -13,7 +15,16 @@ from PIL import Image
 
 from cards import load_real_cards, make_dummy_cards
 from effects import apply_effects
-from layout import CARD_ASPECT, ROWS, measure_gaps, place_cards, scatter_outliers
+from layout import (
+    CARD_ASPECT,
+    ROWS,
+    measure_gaps,
+    overlap_area,
+    place_cards,
+    place_opponent,
+    push_together,
+    scatter_outliers,
+)
 from scene import BACKGROUNDS, apply, camera_homography, render_floor
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     out.add_argument("--width", type=int, default=1600, help="画像の幅（画素）")
     out.add_argument("--height", type=int, default=1200, help="画像の高さ（画素）")
     out.add_argument("--testset", action="store_true", help="testset.json の一式を作る（Vitest 用）")
+    out.add_argument("--batch", type=Path, help="testset.json と同じ形のファイルにある一式を、--out に作る")
+    out.add_argument("--jobs", type=int, default=1, help="一式を作るときに同時に動かす数")
 
     cards = parser.add_argument_group("札")
     cards.add_argument(
@@ -67,6 +80,21 @@ def build_parser() -> argparse.ArgumentParser:
     layout.add_argument("--outliers", type=int, default=0, help="大きくずらす札の枚数")
     layout.add_argument("--outlier-shift", type=not_negative, default=0.3, help="大きくずらす札の、ずらす距離")
     layout.add_argument("--outlier-angle", type=not_negative, default=20, help="大きくずらす札の、傾ける角度（度）")
+
+    layout.add_argument("--touch", type=int, default=0, help="隣の札とくっつける組の数")
+    layout.add_argument("--overlap", type=not_negative, default=0, help="--touch の組を重ねる深さ。0なら触れるだけ")
+
+    opponent = parser.add_argument_group("相手の札（自陣の向こう側）")
+    opponent.add_argument(
+        "--opponent",
+        choices=["none", "one-row", "full", "cut"],
+        default="none",
+        help="なし / 手前の1段だけ / 全部 / 画像の上端で切れる",
+    )
+    opponent.add_argument("--center-gap", type=not_negative, default=0.39, help="自陣と相手の札の間隔（約3cm）")
+    opponent.add_argument(
+        "--cut-row", type=int, default=0, help="cut のとき、手前から何段目（0から）の途中で切るか"
+    )
 
     camera = parser.add_argument_group("撮り方")
     camera.add_argument("--tilt", type=float, default=0, help="真上からの傾き（度、0〜45）")
@@ -140,14 +168,33 @@ def generate(args, pool: CardPool, name: str) -> Path:
     source, deck = pool.get(args)
     placements = place_cards(args, rng_for("layout"))
     scatter_outliers(placements, args, rng_for("outliers"))
-    if len(deck) < len(placements):
-        sys.exit(f"札の画像が足りません: {len(placements)}枚必要ですが、{len(deck)}枚しかありません")
-    dealt = [deck[i] for i in rng_for("deal").permutation(len(deck))[: len(placements)]]
+    contacts = push_together(placements, args, rng_for("touch"))
+    opponent = []
+    if args.opponent != "none":
+        opponent = place_opponent(placements, args, rng_for("opponent-layout"), rng_for("opponent"))
+        for p in opponent:
+            p.opponent = True
+    everyone = placements + opponent
+    if len(deck) < len(everyone):
+        sys.exit(f"札の画像が足りません: {len(everyone)}枚必要ですが、{len(deck)}枚しかありません")
+    dealt = [deck[i] for i in rng_for("deal").permutation(len(deck))[: len(everyone)]]
 
     corners = [p.corners() for p in placements]
-    warn_overlaps(name, corners)
-    to_image = camera_homography(np.concatenate(corners), args)
-    canvas, mask, to_canvas = render_floor(placements, [image for _, image in dealt], to_image, args, rng_for)
+    if args.touch == 0:
+        warn_overlaps(name, placements)
+    framed, top = corners, None
+    if args.opponent == "full":
+        framed = corners + [p.corners() for p in opponent]
+    elif args.opponent != "none":
+        # 手前の段の向こうの隙間か、指定した段の途中が、画像の上端に来るようにする
+        front = np.concatenate(corners)[:, 1].min() - args.center_gap
+        if args.opponent == "one-row":
+            top = front - CARD_ASPECT - args.gap / 2
+        else:
+            depth = rng_for("cut").uniform(0.25, 0.75)
+            top = front - args.cut_row * (CARD_ASPECT + args.gap) - depth * CARD_ASPECT
+    to_image = camera_homography(np.concatenate(framed), args, top)
+    canvas, mask, to_canvas = render_floor(everyone, [image for _, image in dealt], to_image, args, rng_for)
 
     size = (args.width, args.height)
     warp = to_image @ np.linalg.inv(to_canvas)
@@ -173,6 +220,7 @@ def generate(args, pool: CardPool, name: str) -> Path:
         "card": {"width": 1, "height": CARD_ASPECT, "source": source},
         "gap": args.gap,
         "gaps": measure_gaps(placements),
+        "contacts": contacts,
         "floorToImage": to_image.tolist(),
         "cards": [
             {
@@ -186,7 +234,11 @@ def generate(args, pool: CardPool, name: str) -> Path:
             }
             for p, (card_name, _), c, center in zip(placements, dealt, corners, centers)
         ],
-        "options": {k: v for k, v in vars(args).items() if k not in ("out", "name", "count", "testset")},
+        # 自陣だけを取り出せたかを確かめるための、相手の札の場所（画像の外にはみ出すこともある）
+        "opponentCards": [{"image": {"corners": points(apply(to_image, p.corners()))}} for p in opponent],
+        "options": {
+            k: v for k, v in vars(args).items() if k not in ("out", "name", "count", "testset", "batch", "jobs")
+        },
     }
     (args.out / f"{name}.json").write_text(
         json.dumps(truth, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
@@ -202,33 +254,50 @@ def points(ps) -> list[dict]:
     return [point(p) for p in ps]
 
 
-def warn_overlaps(name: str, corners: list[np.ndarray]) -> None:
-    pairs = sum(
-        cv2.intersectConvexConvex(a.astype(np.float32), b.astype(np.float32))[0] > 1e-4
-        for i, a in enumerate(corners)
-        for b in corners[i + 1 :]
-    )
+def warn_overlaps(name: str, placements: list) -> None:
+    pairs = sum(overlap_area(a, b) > 1e-4 for i, a in enumerate(placements) for b in placements[i + 1 :])
     if pairs:
         print(f"注意: {name} は札が{pairs}か所で重なっています。ばらつきを小さくするか、--gap を広げてください", file=sys.stderr)
+
+
+_pool = CardPool()
+
+
+def generate_case(args) -> Path:
+    return generate(args, _pool, args.name)
+
+
+def generate_batch(parser: argparse.ArgumentParser, args, source: Path, out: Path) -> None:
+    cases = []
+    for case in json.loads(source.read_text(encoding="utf-8")):
+        common = ["--cards", args.cards, "--out", str(out), "--name", case["name"]]
+        case_args = parser.parse_args([*common, *case["args"]])
+        validate(parser, case_args)
+        cases.append(case_args)
+    if args.jobs == 1:
+        for case_args in cases:
+            print(generate_case(case_args))
+        return
+    with ProcessPoolExecutor(min(args.jobs, os.cpu_count() or 1)) as executor:
+        for path in executor.map(generate_case, cases, chunksize=4):
+            print(path)
 
 
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     validate(parser, args)
-    pool = CardPool()
 
     if args.testset:
-        for case in json.loads(TESTSET.read_text(encoding="utf-8")):
-            common = ["--cards", args.cards, "--out", str(args.out / "testset"), "--name", case["name"]]
-            case_args = parser.parse_args([*case["args"], *common])
-            validate(parser, case_args)
-            print(generate(case_args, pool, case["name"]))
+        generate_batch(parser, args, TESTSET, args.out / "testset")
+        return
+    if args.batch:
+        generate_batch(parser, args, args.batch, args.out)
         return
 
     first = args.seed
     for args.seed in range(first, first + args.count):
-        print(generate(args, pool, args.name or f"{args.mode}-{args.seed:04d}"))
+        print(generate(args, _pool, args.name or f"{args.mode}-{args.seed:04d}"))
 
 
 if __name__ == "__main__":

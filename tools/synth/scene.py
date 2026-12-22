@@ -24,8 +24,9 @@ def apply(matrix: np.ndarray, points: np.ndarray) -> np.ndarray:
     return cv2.perspectiveTransform(np.asarray(points, float).reshape(-1, 1, 2), matrix).reshape(-1, 2)
 
 
-def camera_homography(corners: np.ndarray, args) -> np.ndarray:
-    """床面の座標から画像の座標（画素の中心が整数）への変換。並び全体が fill の割合に収まる距離から撮る"""
+def camera_homography(corners: np.ndarray, args, top: float | None = None) -> np.ndarray:
+    """床面の座標から画像の座標（画素の中心が整数）への変換。並び全体が fill の割合に収まる距離から撮る。
+    top を渡すと、並びの中央でその高さ（床面の y）が画像の上端に来るように、写る範囲をずらす"""
     w, h = args.width, args.height
     focal = max(w, h) / 2 / np.tan(np.deg2rad(HFOV_DEG / 2))
     intrinsics = np.array([[focal, 0, (w - 1) / 2], [0, focal, (h - 1) / 2], [0, 0, 1]])
@@ -53,6 +54,8 @@ def camera_homography(corners: np.ndarray, args) -> np.ndarray:
         offset = np.abs(apply(homography(distance), corners) - intrinsics[:2, 2])
         near, far = (near, distance) if (offset <= limit).all() else (distance, far)
     matrix = homography(far)
+    if top is not None:
+        matrix = translate(0, -apply(matrix, [[middle[0], top]])[0, 1]) @ matrix
     return matrix / matrix[2, 2]
 
 
@@ -70,8 +73,11 @@ def render_floor(placements: list[Placement], images: list[np.ndarray], to_image
     to_canvas = np.diag([ppu, ppu, 1.0]) @ translate(*-low)
     shape = tuple(int(np.ceil(s * ppu)) for s in size[::-1])
 
-    canvas = render_background(shape, ppu, low, placements, args, rng_for)
-    if args.card_shadow > 0:
+    own = [p for p in placements if not p.opponent]
+    canvas = render_background(shape, ppu, low, own, args, rng_for)
+    # 触れた札や重なった札では、上の札の影が下の札にも落ちるので、1枚ずつ影と札を描く
+    one_by_one = args.touch > 0
+    if args.card_shadow > 0 and not one_by_one:
         draw_card_shadows(canvas, placements, to_canvas, ppu, args.card_shadow, rng_for("card-shadow"))
 
     mask = np.zeros(shape, np.uint8)
@@ -79,6 +85,8 @@ def render_floor(placements: list[Placement], images: list[np.ndarray], to_image
     card_h = max(1, round(ppu * CARD_ASPECT))
     interpolation = cv2.INTER_AREA if card_w < CARD_W else cv2.INTER_LINEAR
     for p, image in zip(placements, images):
+        if args.card_shadow > 0 and one_by_one:
+            draw_card_shadows(canvas, [p], to_canvas, ppu, args.card_shadow, rng_for("card-shadow"))
         small = cv2.resize(image, (card_w, card_h), interpolation=interpolation)
         if p.flipped:
             small = small[::-1, ::-1]
@@ -94,6 +102,8 @@ def render_floor(placements: list[Placement], images: list[np.ndarray], to_image
         corners = apply(to_canvas, p.corners())
         x0, y0 = np.maximum(np.floor(corners.min(axis=0)).astype(int) - 2, 0)
         x1, y1 = np.ceil(corners.max(axis=0)).astype(int) + 3
+        if x1 <= x0 or y1 <= y0 or x0 >= shape[1] or y0 >= shape[0]:
+            continue  # 写る範囲の外にある相手の札
         roi = canvas[y0:y1, x0:x1]
         matrix = translate(-x0, -y0) @ matrix
         dsize = (roi.shape[1], roi.shape[0])

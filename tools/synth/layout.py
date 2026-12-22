@@ -1,7 +1,8 @@
 """札の配置を決める。床面の座標で、札の幅を1とする（x は右、y は下が正）。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+import cv2
 import numpy as np
 
 CARD_ASPECT = 1.4  # 高さ / 幅。実物は未計測なので、スキャン画像の比を使う
@@ -16,6 +17,7 @@ class Placement:
     offset: np.ndarray  # きれいな格子の点からのずれ
     angle_deg: float  # 段に対する傾き。時計回りが正
     flipped: bool  # 180度回して置いたか（位置と傾きの正解には影響しない）
+    opponent: bool = False  # 相手の陣の札か
 
     def corners(self) -> np.ndarray:
         """左上・右上・右下・左下（傾ける前の位置で数える）"""
@@ -66,6 +68,57 @@ def scatter_outliers(placements: list[Placement], args, rng: np.random.Generator
         p.center = p.center + shift
         p.offset = p.offset + shift
         p.angle_deg += args.outlier_angle * (1 if rng.random() < 0.5 else -1)
+
+
+def overlap_area(a: Placement, b: Placement) -> float:
+    return cv2.intersectConvexConvex(a.corners().astype(np.float32), b.corners().astype(np.float32))[0]
+
+
+def push_together(placements: list[Placement], args, rng: np.random.Generator) -> list[dict]:
+    """隣り合う札の組を選び、片方を相手に向けて動かして、触れるか overlap の深さだけ重なるようにする"""
+    at = {(p.row, p.col): p for p in placements}
+    pairs = [(p, at[key]) for (r, c), p in at.items() for key in ((r, c + 1), (r + 1, c)) if key in at]
+    used, contacts = set(), []
+    for i in rng.permutation(len(pairs)):
+        if len(contacts) == args.touch:
+            break
+        fixed, moved = pairs[i]
+        if {id(fixed), id(moved)} & used:
+            continue
+        # 段の中なら横、上下の段なら縦に動かす
+        toward = np.array([-1.0, 0]) if fixed.row == moved.row else np.array([0, -1.0])
+        start = moved.center
+        near, far = -1.0, 1.0  # 札の幅1つ分の範囲で、ちょうど触れる距離を探す
+        for _ in range(40):
+            middle = (near + far) / 2
+            moved.center = start + toward * middle
+            near, far = (near, middle) if overlap_area(fixed, moved) > 1e-6 else (middle, far)
+        shift = toward * (near + args.overlap)
+        moved.center = start + shift
+        moved.offset = moved.offset + shift
+        used |= {id(fixed), id(moved)}
+        contacts.append({"cards": [[fixed.row, fixed.col], [moved.row, moved.col]], "overlap": args.overlap})
+    return contacts
+
+
+def place_opponent(own: list[Placement], args, layout_rng, rng: np.random.Generator) -> list[Placement]:
+    """相手の陣。自陣と同じ並びを180度回し、中央の隙間をあけて向こう側に置く"""
+    placements = place_cards(args, layout_rng)
+    if args.opponent == "one-row":
+        placements = [p for p in placements if p.row == 0]
+    turned = [
+        replace(p, center=-p.center, offset=-p.offset, flipped=not p.flipped) for p in placements
+    ]
+    own_corners = np.concatenate([p.corners() for p in own])
+    corners = np.concatenate([p.corners() for p in turned])
+    middle = (own_corners.min(axis=0) + own_corners.max(axis=0)) / 2
+    shift = np.array(
+        [
+            middle[0] - (corners[:, 0].min() + corners[:, 0].max()) / 2 + rng.uniform(-0.5, 0.5),
+            own_corners[:, 1].min() - args.center_gap - corners[:, 1].max(),
+        ]
+    )
+    return [replace(p, center=p.center + shift) for p in turned]
 
 
 def measure_gaps(placements: list[Placement]) -> dict[str, list[dict]]:
