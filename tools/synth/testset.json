@@ -1,0 +1,12 @@
+[
+  { "name": "team-perfect", "args": [] },
+  { "name": "team-perfect-left-roll", "args": ["--empty-side", "left", "--roll", "7", "--background", "dark"] },
+  { "name": "individual-perfect", "args": ["--mode", "individual", "--background", "white"] },
+  { "name": "team-common-tilt", "args": ["--common-tilt", "4", "--background", "dark"] },
+  { "name": "team-small-jitter", "args": ["--seed", "1", "--pos-jitter", "0.01", "--angle-jitter", "1", "--gap-jitter", "0.005"] },
+  { "name": "team-large-jitter", "args": ["--seed", "1", "--pos-jitter", "0.05", "--angle-jitter", "4", "--gap-jitter", "0.02", "--gap", "0.3"] },
+  { "name": "individual-jitter-flip", "args": ["--mode", "individual", "--seed", "2", "--empty-side", "left", "--pos-jitter", "0.02", "--angle-jitter", "1.5", "--flip-rate", "0.5", "--roll", "-5"] },
+  { "name": "team-tilt-tatami", "args": ["--seed", "3", "--pos-jitter", "0.015", "--angle-jitter", "1.5", "--tilt", "20", "--pattern", "weave", "border", "--card-shadow", "0.5"] },
+  { "name": "team-tilt-white-shadow", "args": ["--seed", "4", "--pos-jitter", "0.015", "--angle-jitter", "1.5", "--tilt", "15", "--tilt-azimuth", "60", "--background", "white", "--card-shadow", "0.4", "--hand-shadow", "0.4", "--light-gradient", "0.4"] },
+  { "name": "individual-tilt-all-effects", "args": ["--mode", "individual", "--seed", "5", "--pos-jitter", "0.015", "--angle-jitter", "1.5", "--tilt", "25", "--tilt-azimuth", "-30", "--roll", "4", "--background", "wood", "--pattern", "grain", "--flip-rate", "0.3", "--card-shadow", "0.5", "--hand-shadow", "0.3", "--light-gradient", "0.3", "--glare", "0.8", "--color-temp", "0.5", "--defocus", "1.5", "--motion-blur", "4", "--noise", "5", "--jpeg-quality", "70"] }
+]
