@@ -49,7 +49,7 @@ jobs:
           npm ci --prefer-offline --no-audit --no-fund & npm=$!
           pip install --disable-pip-version-check -r tools/synth/requirements.txt
           wait $npm
-      - run: python tools/synth/generate.py --testset --cards dummy
+      - run: python tools/synth/generate.py --testset --cards dummy --jobs 4
       - run: npm run test:synthetic
         env:
           REQUIRE_SYNTHETIC: '1'

@@ -27,5 +27,41 @@
     "power": { "k": 0.5 },
     "exponential": { "k": 0.35 },
     "slowGaussian": { "sigma": 1.2 }
+  },
+  "detection": {
+    "$comment": {
+      "全体": "札の検出のしきい値。長さは、とくに書いていなければ札の幅を1とした割合。明暗の差は0〜255。値は合成画像で決めた仮のもので、実写で見直す。",
+      "longSide": "検出の前に縮める長辺（画素）。合成画像で1000〜2400を比べ、1000では白い床で触れた札を取り違えることがあり、1600より大きくしても点数の誤差はほとんど減らなかった。",
+      "blockSize / thresholdOffsets": "適応的二値化で、周りとみなす広さ（長辺に対する割合）と、周りよりどれだけ明るければ札の縁とみなすか。薄い縁と濃い縁の両方を拾うため2通り試す。",
+      "edgeThresholds": "明るさの境目（Canny）を拾う強さ。小さいと薄い縁も床の模様も拾う。",
+      "floorDistances": "床の色合いからどれだけ離れていれば札とみなすか。空の並びにはできない。",
+      "cardWidth / aspect / minRectangularity": "候補に残す四角形の、幅（長辺に対する割合）・縦横比・長方形らしさ。札の縦横比はスキャンで1.4なので、絵の枠（約1.44）と多少の歪みも入る範囲にする。",
+      "snapRange": "候補の辺を縁に合わせ直すときに探す範囲。白い縁の幅（約0.04）より狭くする。",
+      "sizeTolerance": "同じ大きさとみなす差。絵の枠は外側の縁より約0.08小さいので、その半分より小さくする。",
+      "minContrast / minContrastRetry": "縁とみなす明暗の差。前者は最初の検出、後者は探し直しのとき。白い床と札の縁の差は合成画像で10前後。",
+      "searchContrastRatio": "探し直しで、ほかの札の縁のはっきりさの何割あれば縁とみなすか。床の模様を札と取り違えないため。",
+      "maxOverlap": "札どうしの重なりを許す面積の割合。これを超える重なりは誤検出とみなす。",
+      "minRowFraction": "本来の枚数の何割あれば札の段とみなすか。床の模様だけの段を除くため。",
+      "searchReach / searchAngleDeg": "探し直しで、型紙の場所から探す範囲と角度（度）。大きくずれた札も入るように広くとる。",
+      "maxInferredSides": "探し直しで、縁が見えなくてもよい辺の数。隣の札に触れた辺や隠れた辺だけに認める。"
+    },
+    "longSide": 1600,
+    "blockSize": 0.04,
+    "thresholdOffsets": [4, 12],
+    "edgeThresholds": [30, 80],
+    "floorDistances": [10, 25],
+    "cardWidth": [0.04, 0.2],
+    "aspect": [1.25, 1.6],
+    "minRectangularity": 0.88,
+    "snapRange": 0.025,
+    "sizeTolerance": 0.035,
+    "minContrast": 4,
+    "minContrastRetry": 2.5,
+    "maxOverlap": 0.15,
+    "minRowFraction": 0.4,
+    "searchReach": 0.4,
+    "searchAngleDeg": 25,
+    "searchContrastRatio": 0.3,
+    "maxInferredSides": 1
   }
 }

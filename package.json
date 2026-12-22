@@ -10,9 +10,12 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:unit": "vitest run src",
-    "test:synthetic": "vitest run tests"
+    "test:synthetic": "vitest run tests",
+    "evaluate": "node tools/detect/run.mjs evaluate",
+    "photos": "node tools/detect/run.mjs photos"
   },
   "dependencies": {
+    "@techstark/opencv-js": "5.0.0-release.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -21,6 +24,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "sharp": "^0.35.6",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"

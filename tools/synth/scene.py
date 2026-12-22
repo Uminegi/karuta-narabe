@@ -9,6 +9,7 @@ from layout import CARD_ASPECT, Placement, rotation
 BACKGROUNDS = {
     "tatami": (198, 188, 142),
     "white": (236, 234, 229),
+    "bright-white": (246, 245, 242),  # 札の縁（252）とほとんど差がない床
     "dark": (46, 48, 54),
     "wood": (184, 142, 98),
 }

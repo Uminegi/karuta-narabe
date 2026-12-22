@@ -81,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     layout.add_argument("--outlier-shift", type=not_negative, default=0.3, help="大きくずらす札の、ずらす距離")
     layout.add_argument("--outlier-angle", type=not_negative, default=20, help="大きくずらす札の、傾ける角度（度）")
 
+    layout.add_argument("--avoid-overlap", action="store_true", help="札が重なったら、重ならない並びになるまで引き直す")
     layout.add_argument("--touch", type=int, default=0, help="隣の札とくっつける組の数")
     layout.add_argument("--overlap", type=not_negative, default=0, help="--touch の組を重ねる深さ。0なら触れるだけ")
 
@@ -166,8 +167,14 @@ def generate(args, pool: CardPool, name: str) -> Path:
         return np.random.default_rng([args.seed, zlib.crc32(part.encode())])
 
     source, deck = pool.get(args)
-    placements = place_cards(args, rng_for("layout"))
-    scatter_outliers(placements, args, rng_for("outliers"))
+    for attempt in range(5000):
+        suffix = f"-{attempt}" if attempt else ""
+        placements = place_cards(args, rng_for("layout" + suffix))
+        scatter_outliers(placements, args, rng_for("outliers" + suffix))
+        if not args.avoid_overlap or count_overlaps(placements) == 0:
+            break
+    else:
+        sys.exit(f"{name}: 重ならない並びが見つかりません。ばらつきを小さくするか、--gap を広げてください")
     contacts = push_together(placements, args, rng_for("touch"))
     opponent = []
     if args.opponent != "none":
@@ -254,8 +261,12 @@ def points(ps) -> list[dict]:
     return [point(p) for p in ps]
 
 
+def count_overlaps(placements: list) -> int:
+    return sum(overlap_area(a, b) > 1e-4 for i, a in enumerate(placements) for b in placements[i + 1 :])
+
+
 def warn_overlaps(name: str, placements: list) -> None:
-    pairs = sum(overlap_area(a, b) > 1e-4 for i, a in enumerate(placements) for b in placements[i + 1 :])
+    pairs = count_overlaps(placements)
     if pairs:
         print(f"注意: {name} は札が{pairs}か所で重なっています。ばらつきを小さくするか、--gap を広げてください", file=sys.stderr)
 

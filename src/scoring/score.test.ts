@@ -5,7 +5,7 @@ import type { EmptySide } from './grid'
 import { deviationToScore, LAYOUTS, scoreLayout } from './score'
 
 // 設定JSONの調整でテストが壊れないよう、テスト用の値を使う
-const settings: Settings = {
+const settings: Omit<Settings, 'detection'> = {
   basePoints: 1000,
   neatness: {
     position: { weight: 1, fullAt: 0, zeroAt: 0.2, exponent: 1 },

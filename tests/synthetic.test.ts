@@ -4,27 +4,14 @@ import { describe, expect, it } from 'vitest'
 import { settings } from '../src/config/settings'
 import type { Point } from '../src/scoring/cards'
 import { scoreLayout } from '../src/scoring/score'
+import type { Truth } from './compare'
 
-type Corners = [Point, Point, Point, Point]
-
-/** tools/synth/generate.py が書き出す正解データのうち、テストで使う部分 */
-interface Truth {
+interface NamedTruth extends Truth {
   name: string
-  image: { file: string; width: number; height: number }
-  rows: number[]
-  emptySide: 'left' | 'right'
-  gap: number
-  floorToImage: number[][]
-  cards: {
-    offset: Point
-    floor: { center: Point; angleDeg: number; corners: Corners }
-    image: { corners: Corners }
-  }[]
-  options: { tilt: number }
 }
 
 const folder = fileURLToPath(new URL('../private/synthetic/testset/', import.meta.url))
-const truths: Truth[] = existsSync(folder)
+const truths: NamedTruth[] = existsSync(folder)
   ? readdirSync(folder)
       .filter((file) => file.endsWith('.json'))
       .map((file) => ({ name: file.replace('.json', ''), ...JSON.parse(readFileSync(folder + file, 'utf8')) }))

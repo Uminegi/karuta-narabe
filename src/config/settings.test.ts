@@ -15,5 +15,10 @@ describe('parseSettings', () => {
     expect(() =>
       parseSettings({ ...json, neatness: { ...neatness, position: { ...neatness.position, zeroAt: 0 } } }),
     ).toThrow('neatness.position')
+    const { detection } = json
+    expect(() => parseSettings({ ...json, detection: { ...detection, aspect: [1.6, 1.2] } })).toThrow('detection.aspect')
+    expect(() => parseSettings({ ...json, detection: { ...detection, edgeThresholds: [] } })).toThrow(
+      'detection.edgeThresholds',
+    )
   })
 })

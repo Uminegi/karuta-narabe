@@ -46,7 +46,7 @@ export function deviationToScore(deviation: number, { fullAt, zeroAt, exponent }
   return (1 - loss) ** exponent
 }
 
-export function scoreLayout({ cards: inputs, rows, elapsedSeconds }: ScoreInput, settings: Settings): ScoreResult {
+export function scoreLayout({ cards: inputs, rows, elapsedSeconds }: ScoreInput, settings: Omit<Settings, 'detection'>): ScoreResult {
   const expected = rows.reduce((sum, count) => sum + count, 0)
   if (inputs.length !== expected) {
     throw new Error(`札の枚数が合いません: ${expected}枚のはずが${inputs.length}枚`)

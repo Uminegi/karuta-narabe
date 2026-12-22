@@ -19,10 +19,32 @@ export interface TimeSettings {
   slowGaussian: { sigma: number }
 }
 
+export interface DetectionSettings {
+  longSide: number
+  blockSize: number
+  thresholdOffsets: number[]
+  edgeThresholds: number[]
+  floorDistances: number[]
+  cardWidth: [number, number]
+  aspect: [number, number]
+  minRectangularity: number
+  snapRange: number
+  sizeTolerance: number
+  minContrast: number
+  minContrastRetry: number
+  maxOverlap: number
+  minRowFraction: number
+  searchReach: number
+  searchAngleDeg: number
+  searchContrastRatio: number
+  maxInferredSides: number
+}
+
 export interface Settings {
   basePoints: number
   neatness: { position: DeviationSettings; direction: DeviationSettings }
   time: TimeSettings
+  detection: DetectionSettings
 }
 
 /** 手で書き換えるファイルなので、書き間違いは採点の前にどの項目か分かる形で知らせる */
@@ -41,6 +63,16 @@ export function parseSettings(source: unknown): Settings {
     const value = number(path)
     check(value > 0, `${path} は0より大きくしてください`)
     return value
+  }
+  const list = (path: string): number[] => {
+    const value = at(path)
+    check(Array.isArray(value) && value.length > 0, `${path} は数値の並びにしてください`)
+    return (value as unknown[]).map((_, i) => positive(`${path}.${i}`))
+  }
+  const range = (path: string): [number, number] => {
+    const [low, high, ...rest] = list(path)
+    check(high !== undefined && rest.length === 0 && low! < high, `${path} は [下限, 上限] にしてください`)
+    return [low!, high!]
   }
   const deviation = (path: string): DeviationSettings => {
     const result = {
@@ -74,6 +106,26 @@ export function parseSettings(source: unknown): Settings {
       power: { k: number('time.power.k') },
       exponential: { k: number('time.exponential.k') },
       slowGaussian: { sigma: positive('time.slowGaussian.sigma') },
+    },
+    detection: {
+      longSide: positive('detection.longSide'),
+      blockSize: positive('detection.blockSize'),
+      thresholdOffsets: list('detection.thresholdOffsets'),
+      edgeThresholds: list('detection.edgeThresholds'),
+      floorDistances: list('detection.floorDistances'),
+      cardWidth: range('detection.cardWidth'),
+      aspect: range('detection.aspect'),
+      minRectangularity: positive('detection.minRectangularity'),
+      snapRange: positive('detection.snapRange'),
+      sizeTolerance: positive('detection.sizeTolerance'),
+      minContrast: positive('detection.minContrast'),
+      minContrastRetry: positive('detection.minContrastRetry'),
+      maxOverlap: number('detection.maxOverlap'),
+      minRowFraction: positive('detection.minRowFraction'),
+      searchReach: positive('detection.searchReach'),
+      searchAngleDeg: positive('detection.searchAngleDeg'),
+      searchContrastRatio: positive('detection.searchContrastRatio'),
+      maxInferredSides: number('detection.maxInferredSides'),
     },
   }
 }
