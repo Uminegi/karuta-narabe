@@ -1,0 +1,53 @@
+# 埼玉県郷土かるた 並べ判定ツール
+
+並べ終えた自陣を撮影し、「並べる時間」と「きれいさ」を採点するWebアプリ。
+要件は [REQUIREMENTS.md](REQUIREMENTS.md)。矛盾や未決定の点に気づいたら、勝手に決めずに質問する。
+
+## 約束事
+
+- **札の画像と、そこから作った合成画像は絶対にコミットしない**（イラストに著作権がある）。
+  - どちらも `private/` の中だけに置く。`.gitignore` で除外済み。生成スクリプトも `private/` の外には書き出さない。
+  - コミットの前に `git diff --cached --name-only` で、`private/` や画像が入っていないことを確かめる。
+- **採点の重み・係数・曲線は `src/config/settings.json` に置き、コードに直接書かない。** 値の根拠は `"$comment"` に書く。項目を足したら `src/config/settings.ts` の型と検査も直す。
+- **採点ロジック（`src/scoring/`）は画像処理と切り離した純粋な関数にする。** 入力は、斜め補正を済ませた札の座標・段の構成・かかった時間。
+- **CI には札の画像がない前提で動かす。** 札の画像が必要なテストは、なければスキップする。CI の合成テストはダミー札で回す。
+- **実機確認は GitHub Pages で行う。** main に push すると、テストが通ったあと自動で公開される。push から公開までを短く保つ。
+  - 公開先: https://uminegi.github.io/karuta-narabe/
+  - 画面の右下に版の目印（コミットのハッシュとビルド日時）を出す。
+- **新しい版が出たらすぐ切り替える。** 起動時と画面に戻ったときに `version.json` を見て、違えば読み込み直す（`src/version/update.ts`）。
+  - PWA にするときは、新しい Service Worker をすぐ有効にし（`registerType: 'autoUpdate'`、`skipWaiting`、`clientsClaim`）、`version.json` はキャッシュさせない。
+  - タイマーや撮影を作るときは、その最中に読み込み直さないようにする。
+
+## 採点の決めごと
+
+- 「隙間が同じ」とは、中心の間隔が横は「幅＋隙間」、上下は「高さ＋隙間」という意味。
+- 札の縦横比は、入力された札の大きさの平均から求める。1.4 を使うのは合成画像だけ。
+- 向きの基準は、当てはめた格子（段）の向き。全札の平均の向きではない。
+- 時間の点数は「時間係数×100」。基準時間ちょうどで100点、速ければ100点を超える。
+
+## コマンド
+
+| 目的 | コマンド |
+|---|---|
+| 開発サーバー | `npm run dev` |
+| 型の検査 | `npm run typecheck` |
+| すべてのテスト | `npm test` |
+| 採点などのテストだけ | `npm run test:unit` |
+| 合成画像のテストだけ | `npm run test:synthetic`（`private/synthetic/testset/` がなければスキップ） |
+| ビルド | `npm run build` |
+
+合成画像（Python）の準備は最初の1回だけ：
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r tools/synth/requirements.txt
+```
+
+```powershell
+# Vitest が読む一式（private/synthetic/testset/）。中身は tools/synth/testset.json
+.venv\Scripts\python tools/synth/generate.py --testset --cards dummy
+# 1枚だけ、条件を指定して作る。引数の一覧は --help
+.venv\Scripts\python tools/synth/generate.py --seed 1 --background tatami --pattern weave border --tilt 20 --pos-jitter 0.02 --angle-jitter 2
+```
+
+正解JSONの座標は2種類。`floor` は真上から見た床面（札の幅 = 1、段は水平）、`image` は画像上の画素（画素の中心が整数）。
