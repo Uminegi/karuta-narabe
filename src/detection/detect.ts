@@ -42,32 +42,46 @@ export type DetectionResult = {
 
 const MAX_ROUNDS = 4
 
+/** 時間を測る段階。shrink: 写真を縮める / tilt: 斜めの札を拾って傾きを求める / detect: 真上から見た画像に直して札を探す */
+export type DetectionStage = 'shrink' | 'tilt' | 'detect'
+
 /** 写真から、自陣の札の四隅を求める。rows は段の構成（上の段からの枚数） */
 export function detectCards(
   cv: Cv,
   input: InputImage,
   rows: readonly number[],
   { detection, correction }: Pick<Settings, 'detection' | 'correction'>,
+  onTime: (stage: DetectionStage, milliseconds: number) => void = () => {},
 ): DetectionResult {
+  const timed = <T>(stage: DetectionStage, run: () => T): T => {
+    const started = performance.now()
+    const result = run()
+    onTime(stage, performance.now() - started)
+    return result
+  }
   const map = (corners: Corners, f: (p: Point) => Point) => corners.map(f) as Corners
   if (!correction.enabled) {
-    const flat = detectFlat(cv, input, rows, detection)
+    const flat = timed('detect', () => detectFlat(cv, input, rows, detection))
     return { ...flat, cards: flat.cards.map((card) => ({ ...card, floor: card.corners })), correction: null }
   }
 
-  const photo = shrinkPhoto(cv, input, detection.longSide)
+  const photo = timed('shrink', () => shrinkPhoto(cv, input, detection.longSide))
   const scale = photo.width / input.width
-  const fit = (cards: Corners[]) => fitCamera(cards, photo, correction)
-  const { color, candidates } = findCandidates(cv, input, detection, correction)
-  const slanted = similarNeighbors(snapToEdges(color, candidates, 'insideBright', detection))
+  const fit = (cards: Corners[]) => timed('tilt', () => fitCamera(cards, photo, correction))
+  const slanted = timed('tilt', () => {
+    const { color, candidates } = findCandidates(cv, input, detection, correction)
+    return similarNeighbors(snapToEdges(color, candidates, 'insideBright', detection))
+  })
 
   /** 傾きを仮定して真上から見た画像に直し、見つかった札で傾きを求め直すのを、変わらなくなるまで繰り返す */
   const refine = (start: { fit: CameraFit | null; cards: Corners[] }) => {
     let { fit: current, cards: known } = start
     for (let round = 1; ; round++) {
-      const { result, toPhoto } = current
-        ? detectThrough(cv, photo, current.camera, known, rows, { detection })
-        : { result: detectFlat(cv, asInput(photo), rows, detection), toPhoto: (p: Point) => p }
+      const { result, toPhoto } = timed('detect', () =>
+        current
+          ? detectThrough(cv, photo, current.camera, known, rows, { detection })
+          : { result: detectFlat(cv, asInput(photo), rows, detection), toPhoto: (p: Point) => p },
+      )
       const seen: FlatResult = {
         ...result,
         cards: result.cards.map((card) => ({ ...card, corners: map(card.corners, toPhoto) })),

@@ -30,6 +30,7 @@ const versionFile: Plugin = {
 export default defineConfig({
   base: `/${repositoryName()}/`,
   plugins: [react(), versionFile],
+  worker: { format: 'es' },
   define: { __BUILD_INFO__: JSON.stringify(buildInfo) },
   test: { include: ['src/**/*.test.ts', 'tests/**/*.test.ts'] },
 })

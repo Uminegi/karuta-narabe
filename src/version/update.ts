@@ -20,7 +20,8 @@ export function shouldReload(
 
 const ATTEMPT_KEY = 'karuta-narabe:reload-attempt'
 
-async function reloadIfOutdated() {
+async function reloadIfOutdated(isBusy: () => boolean) {
+  if (isBusy()) return
   let latest: BuildInfo
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}version.json?t=${Date.now()}`, {
@@ -37,6 +38,7 @@ async function reloadIfOutdated() {
   const lastAttempt: ReloadAttempt | null = stored ? JSON.parse(stored) : null
   if (!shouldReload(buildId(buildInfo), latestId, lastAttempt, Date.now())) return
 
+  if (isBusy()) return // 確かめている間に計り始めたとき
   sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ id: latestId, at: Date.now() }))
   // Pages は index.html を10分ほどキャッシュさせるので、URLを変えて取り直す
   const url = new URL(location.href)
@@ -44,11 +46,16 @@ async function reloadIfOutdated() {
   location.replace(url)
 }
 
-/** 起動時と画面に戻ったときに最新の版を確かめ、違っていればすぐ切り替える */
-export function keepUpToDate() {
-  if (import.meta.env.DEV) return
-  void reloadIfOutdated()
+/**
+ * 起動時と画面に戻ったときに最新の版を確かめ、違っていればすぐ切り替える。
+ * isBusy の間（計っている間から結果まで）は切り替えない。終わったら、返した関数を呼んで確かめ直す。
+ */
+export function keepUpToDate(isBusy: () => boolean): () => void {
+  if (import.meta.env.DEV) return () => {}
+  const check = () => void reloadIfOutdated(isBusy)
+  check()
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void reloadIfOutdated()
+    if (document.visibilityState === 'visible') check()
   })
+  return check
 }

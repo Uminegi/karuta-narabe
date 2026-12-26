@@ -1,17 +1,338 @@
+:root {
+  --ink: #1d2a3a;
+  --blue: #0b5cad;
+  --red: #c62828;
+  color: var(--ink);
+  background: #fffdf7;
+  font-family: system-ui, 'Hiragino Maru Gothic ProN', sans-serif;
+  font-size: 18px;
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
-  font-family: system-ui, sans-serif;
 }
 
 main {
-  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  max-width: 32rem;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem calc(2.5rem + env(safe-area-inset-bottom));
+}
+
+h1 {
+  margin: 0.5rem 0 0;
+  font-size: 1.7rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+p {
+  margin: 0;
+  text-align: center;
+}
+
+button,
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 4rem;
+  padding: 0.6rem 1rem;
+  border: 3px solid var(--blue);
+  border-radius: 1rem;
+  color: var(--blue);
+  background: #fff;
+  font: inherit;
+  font-size: 1.35rem;
+  font-weight: bold;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:active,
+.button:active {
+  filter: brightness(0.9);
+}
+
+button:focus-visible,
+.button:focus-within {
+  outline: 4px solid #ffb300;
+  outline-offset: 2px;
+}
+
+.primary {
+  color: #fff;
+  background: var(--blue);
+}
+
+.stop {
+  border-color: var(--red);
+  color: #fff;
+  background: var(--red);
+}
+
+.mode {
+  gap: 1rem;
+  min-height: 7rem;
+  font-size: 2rem;
+}
+
+.mode small {
+  font-size: 1.2rem;
+}
+
+.huge {
+  min-height: 11rem;
+  font-size: 2.6rem;
+}
+
+.quiet {
+  width: auto;
+  min-height: 3rem;
+  margin: auto auto 0;
+  border-color: transparent;
+  background: none;
+  font-size: 1rem;
+  text-decoration: underline;
+}
+
+.small {
+  min-height: 3rem;
+  margin-top: 0.5rem;
+  font-size: 1rem;
+}
+
+/* 見た目はボタンにし、選択の操作とキーボードの操作は input のまま残す */
+.button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.side-by-side {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.mode-name {
+  font-weight: bold;
+}
+
+.clock {
+  margin-top: 1rem;
+  font-size: 5.5rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.elapsed strong {
+  font-size: 1.4rem;
+}
+
+.guide-picture {
+  width: 100%;
+  max-width: 22rem;
+  margin: 0 auto;
+}
+
+.advice {
+  padding: 0.8rem 1rem;
+  border: 3px solid #e09000;
+  border-radius: 1rem;
+  background: #fff3d6;
+  text-align: center;
+}
+
+.advice strong {
+  font-size: 1.3rem;
+}
+
+/* 回しても、はみ出さず大きさも変わらないように、正方形の中に収める */
+.preview {
+  display: grid;
+  place-items: center;
+  width: min(100%, 55dvh);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  background: #e3e8ef;
+}
+
+.preview img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.working {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  margin: auto 0;
+}
+
+.spinner {
+  width: 6rem;
+  height: 6rem;
+  border: 0.8rem solid #d5e3f2;
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.total {
+  font-size: 1.6rem;
+  font-weight: bold;
+  line-height: 1.1;
+}
+
+.total span {
+  margin-right: 0.3rem;
+  font-size: 5.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.score-bar {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr 4.6rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.score-bar svg {
+  display: block;
+  width: 100%;
+}
+
+.score-label {
+  font-weight: bold;
+}
+
+.score-value {
+  font-size: 1.6rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.score-value small {
+  font-size: 1rem;
+}
+
+.score-note {
+  font-size: 0.9rem;
+}
+
+.test-badge {
+  border-radius: 0.5rem;
+  background: #ffe08a;
+  font-size: 0.9rem;
+}
+
+.typed-time {
+  margin-top: 1rem;
+  padding: 0.8rem;
+  border: 2px dashed #999;
+  border-radius: 0.8rem;
+  font-size: 1rem;
+}
+
+.typed-time input {
+  width: 100%;
+  padding: 0.5rem;
+  font: inherit;
+}
+
+.test-panel {
+  padding-top: 0.5rem;
+  border-top: 2px dashed #999;
+  font-size: 0.85rem;
+}
+
+.test-panel p {
+  text-align: left;
+}
+
+.test-panel table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.test-panel th,
+.test-panel td {
+  padding: 0.25rem 0.4rem;
+  border-bottom: 1px solid #ccc;
+  text-align: left;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.scroll td,
+.scroll thead th + th {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.overlay {
+  position: relative;
+}
+
+.overlay img {
+  display: block;
+  width: 100%;
+}
+
+.overlay svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.overlay polygon {
+  fill: none;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
 }
 
 .version-badge {
   position: fixed;
   right: max(0.5rem, env(safe-area-inset-right));
   bottom: max(0.25rem, env(safe-area-inset-bottom));
-  color: #666;
+  padding: 0 0.3rem;
+  border-radius: 0.3rem;
+  color: #555;
+  background: #fffdf7e6;
   font-size: 0.7rem;
   pointer-events: none;
 }
