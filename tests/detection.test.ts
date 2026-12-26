@@ -14,14 +14,12 @@ const cases = existsSync(folder)
         name: file.replace('.json', ''),
         truth: JSON.parse(readFileSync(folder + file, 'utf8')) as Truth,
       }))
-      // 斜め補正はまだないので、真上から撮った画像だけで確かめる
-      .filter(({ truth }) => truth.options.tilt === 0)
   : []
 
 describe.skipIf(cases.length === 0)('合成画像からの検出', async () => {
   const cv = await loadCv()
   const detect = async (truth: Truth) => {
-    const result = detectCards(cv, await readImage(folder + truth.image.file), truth.rows, settings.detection)
+    const result = detectCards(cv, await readImage(folder + truth.image.file), truth.rows, settings)
     return { result, comparison: compare(truth, result, settings) }
   }
 
@@ -41,6 +39,32 @@ describe.skipIf(cases.length === 0)('合成画像からの検出', async () => {
     expect(comparison.scoreDifference).toBeCloseTo(0)
   })
 
+  it.each(cases.filter(({ name }) => name.includes('bow')))(
+    '$name: 弓なりの並びを、正解より高い点にしない',
+    async ({ truth }) => {
+      const { result, comparison } = await detect(truth)
+      expect(result.ok).toBe(true)
+      expect(comparison.trueScore).toBeLessThan(850)
+      expect(comparison.scoreDifference).toBeLessThan(10)
+    },
+  )
+
+  it('傾きが上限を超えたら、撮り直しにする', async () => {
+    const { truth } = cases.find(({ name }) => name === 'team-perfect-tilt')!
+    const image = await readImage(folder + truth.image.file)
+    const strict = { ...settings, correction: { ...settings.correction, maxTiltDeg: 10 } }
+    expect(detectCards(cv, image, truth.rows, strict)).toMatchObject({ ok: false, reason: 'tooTilted' })
+  })
+
+  it('斜め補正を切ると、写真の座標のまま返す', async () => {
+    const { truth } = cases.find(({ name }) => name === 'team-perfect')!
+    const image = await readImage(folder + truth.image.file)
+    const off = { ...settings, correction: { ...settings.correction, enabled: false } }
+    const result = detectCards(cv, image, truth.rows, off)
+    expect(result).toMatchObject({ ok: true, correction: null })
+    expect(result.cards[0]!.floor).toEqual(result.cards[0]!.corners)
+  })
+
   it('札が足りなければ、撮り直しにする', async () => {
     const { truth } = cases.find(({ name }) => name === 'team-perfect')!
     const image = await readImage(folder + truth.image.file)
@@ -51,12 +75,12 @@ describe.skipIf(cases.length === 0)('合成画像からの検出', async () => {
     for (let y = Math.floor(corners[0].y) - 1; y <= corners[2].y + 1; y++) {
       for (let x = Math.floor(corners[0].x) - 1; x <= corners[2].x + 1; x++) data.set(floor, (y * image.width + x) * 4)
     }
-    const result = detectCards(cv, { ...image, data }, truth.rows, settings.detection)
+    const result = detectCards(cv, { ...image, data }, truth.rows, settings)
     expect(result).toMatchObject({ ok: false, reason: 'countMismatch', rowCounts: [12, 10] })
   })
 
   it('札のない画像なら、撮り直しにする', () => {
     const image = { data: new Uint8Array(800 * 600 * 4).fill(200), width: 800, height: 600 }
-    expect(detectCards(cv, image, [12, 11], settings.detection)).toMatchObject({ ok: false, reason: 'noCards' })
+    expect(detectCards(cv, image, [12, 11], settings)).toMatchObject({ ok: false, reason: 'noCards' })
   })
 })

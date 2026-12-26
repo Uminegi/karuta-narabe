@@ -18,6 +18,7 @@ from effects import apply_effects
 from layout import (
     CARD_ASPECT,
     ROWS,
+    bend_rows,
     measure_gaps,
     overlap_area,
     place_cards,
@@ -25,7 +26,7 @@ from layout import (
     push_together,
     scatter_outliers,
 )
-from scene import BACKGROUNDS, apply, camera_homography, render_floor
+from scene import BACKGROUNDS, apply, camera_homography, distort, render_floor, take_photo
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE = ROOT / "private"
@@ -77,6 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
     layout.add_argument("--pos-jitter", type=not_negative, default=0, help="札ごとの位置のばらつき（標準偏差）")
     layout.add_argument("--angle-jitter", type=not_negative, default=0, help="札ごとの傾きのばらつき（標準偏差、度）")
     layout.add_argument("--common-tilt", type=float, default=0, help="段に対する、全札共通の傾き（度）")
+    layout.add_argument("--bow", type=float, default=0, help="段を弓なりに曲げる。両端を中央より手前（負なら奥）にずらす距離")
+    layout.add_argument("--bow-follow", action="store_true", help="--bow のとき、札の向きも曲がりに沿わせる")
     layout.add_argument("--outliers", type=int, default=0, help="大きくずらす札の枚数")
     layout.add_argument("--outlier-shift", type=not_negative, default=0.3, help="大きくずらす札の、ずらす距離")
     layout.add_argument("--outlier-angle", type=not_negative, default=20, help="大きくずらす札の、傾ける角度（度）")
@@ -100,6 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
     camera = parser.add_argument_group("撮り方")
     camera.add_argument("--tilt", type=float, default=0, help="真上からの傾き（度、0〜45）")
     camera.add_argument("--tilt-azimuth", type=float, default=0, help="傾ける方位（度）。0は手前から奥を見る向き")
+    camera.add_argument(
+        "--lens-distortion",
+        type=float,
+        default=0,
+        help="レンズのゆがみ。画像の角が中心へ寄る割合で、負なら樽形（-0.1〜0.1）。実写2枚からの仮の見積もりは -0.035",
+    )
     camera.add_argument("--roll", type=float, default=0, help="画像の中での並び全体の回転（度）")
     camera.add_argument("--fill", type=ratio, default=0.9, help="並び全体が画像に占める割合")
 
@@ -129,6 +138,8 @@ def validate(parser: argparse.ArgumentParser, args) -> None:
         parser.error(f"--out は {PRIVATE} の中にしてください（合成画像をコミットしないため）")
     if not 0 <= args.tilt <= 45:
         parser.error("--tilt は0〜45にしてください")
+    if not -0.1 <= args.lens_distortion <= 0.1:
+        parser.error("--lens-distortion は-0.1〜0.1にしてください")
     if not -1 <= args.color_temp <= 1:
         parser.error("--color-temp は-1〜1にしてください")
     if not 0 <= args.outliers <= sum(ROWS[args.mode]):
@@ -170,6 +181,7 @@ def generate(args, pool: CardPool, name: str) -> Path:
     for attempt in range(5000):
         suffix = f"-{attempt}" if attempt else ""
         placements = place_cards(args, rng_for("layout" + suffix))
+        bend_rows(placements, args)
         scatter_outliers(placements, args, rng_for("outliers" + suffix))
         if not args.avoid_overlap or count_overlaps(placements) == 0:
             break
@@ -203,11 +215,12 @@ def generate(args, pool: CardPool, name: str) -> Path:
     to_image = camera_homography(np.concatenate(framed), args, top)
     canvas, mask, to_canvas = render_floor(everyone, [image for _, image in dealt], to_image, args, rng_for)
 
-    size = (args.width, args.height)
-    warp = to_image @ np.linalg.inv(to_canvas)
-    photo = cv2.warpPerspective(canvas, warp, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    card_mask = cv2.warpPerspective(mask, warp, size, flags=cv2.INTER_LINEAR)
-    centers = apply(to_image, [p.center for p in placements])
+    def seen(points) -> np.ndarray:
+        return distort(apply(to_image, points), args)
+
+    photo = take_photo(canvas, to_image, to_canvas, args)
+    card_mask = take_photo(mask, to_image, to_canvas, args)
+    centers = seen([p.center for p in placements])
     photo = apply_effects(photo.astype(np.float32) / 255, card_mask, centers, args, rng_for)
     pixels = np.rint(photo * 255).astype(np.uint8)
 
@@ -228,7 +241,9 @@ def generate(args, pool: CardPool, name: str) -> Path:
         "gap": args.gap,
         "gaps": measure_gaps(placements),
         "contacts": contacts,
+        # 画像の座標 = レンズのゆがみ(floorToImage · 床面の座標)
         "floorToImage": to_image.tolist(),
+        "lensDistortion": args.lens_distortion,
         "cards": [
             {
                 "row": p.row,
@@ -237,12 +252,12 @@ def generate(args, pool: CardPool, name: str) -> Path:
                 "flipped": p.flipped,
                 "offset": point(p.offset),
                 "floor": {"center": point(p.center), "angleDeg": p.angle_deg, "corners": points(c)},
-                "image": {"center": point(center), "corners": points(apply(to_image, c))},
+                "image": {"center": point(center), "corners": points(seen(c))},
             }
             for p, (card_name, _), c, center in zip(placements, dealt, corners, centers)
         ],
         # 自陣だけを取り出せたかを確かめるための、相手の札の場所（画像の外にはみ出すこともある）
-        "opponentCards": [{"image": {"corners": points(apply(to_image, p.corners()))}} for p in opponent],
+        "opponentCards": [{"image": {"corners": points(seen(p.corners()))}} for p in opponent],
         "options": {
             k: v for k, v in vars(args).items() if k not in ("out", "name", "count", "testset", "batch", "jobs")
         },

@@ -20,5 +20,9 @@ describe('parseSettings', () => {
     expect(() => parseSettings({ ...json, detection: { ...detection, edgeThresholds: [] } })).toThrow(
       'detection.edgeThresholds',
     )
+    const { correction } = json
+    expect(() => parseSettings({ ...json, correction: { ...correction, lensDistortion: 'no' } })).toThrow(
+      'correction.lensDistortion',
+    )
   })
 })

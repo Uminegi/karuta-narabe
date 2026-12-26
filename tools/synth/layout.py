@@ -59,6 +59,19 @@ def place_cards(args, rng: np.random.Generator) -> list[Placement]:
     return placements
 
 
+def bend_rows(placements: list[Placement], args) -> None:
+    """段を弓なりに曲げる。並びの中央はそのままで、両端が bow だけ手前（負なら奥）にずれる"""
+    xs = np.array([p.center[0] for p in placements])
+    middle, half = (xs.min() + xs.max()) / 2, (xs.max() - xs.min()) / 2
+    for p, x in zip(placements, xs):
+        t = (x - middle) / half
+        shift = np.array([0, args.bow * t**2])
+        p.center = p.center + shift
+        p.offset = p.offset + shift
+        if args.bow_follow:
+            p.angle_deg += float(np.rad2deg(np.arctan(2 * args.bow * t / half)))
+
+
 def scatter_outliers(placements: list[Placement], args, rng: np.random.Generator) -> None:
     """選んだ札だけを、決まった量だけ大きくずらして傾ける。方向は札ごとに変える"""
     for i in rng.choice(len(placements), args.outliers, replace=False):

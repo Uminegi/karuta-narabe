@@ -43,11 +43,17 @@ describe.skipIf(truths.length === 0)('合成画像の正解データ', () => {
     expect(existsSync(folder + truth.image.file)).toBe(true)
     const [a, b, c] = truth.floorToImage as [number[], number[], number[]]
     const dot = (row: number[], p: Point) => row[0]! * p.x + row[1]! * p.y + row[2]!
+    const { width, height } = truth.image
+    const middle = { x: (width - 1) / 2, y: (height - 1) / 2 }
     for (const card of truth.cards) {
       card.floor.corners.forEach((p, i) => {
         const actual = card.image.corners[i]!
-        expect(dot(a, p) / dot(c, p)).toBeCloseTo(actual.x, 3)
-        expect(dot(b, p) / dot(c, p)).toBeCloseTo(actual.y, 3)
+        // レンズのゆがみの分だけ、画像の中心へ寄せる
+        const x = dot(a, p) / dot(c, p) - middle.x
+        const y = dot(b, p) / dot(c, p) - middle.y
+        const shrink = 1 + (truth.lensDistortion * 4 * (x * x + y * y)) / (width ** 2 + height ** 2)
+        expect(middle.x + x * shrink).toBeCloseTo(actual.x, 3)
+        expect(middle.y + y * shrink).toBeCloseTo(actual.y, 3)
         expect(actual.x).toBeGreaterThanOrEqual(0)
         expect(actual.x).toBeLessThan(truth.image.width)
         expect(actual.y).toBeGreaterThanOrEqual(0)
@@ -69,7 +75,7 @@ describe.skipIf(truths.length === 0)('合成画像の正解データ', () => {
     )
   })
 
-  it.each(truths.filter((t) => t.options.tilt === 0))(
+  it.each(truths.filter((t) => t.options.tilt === 0 && t.lensDistortion === 0))(
     '$name: 真上から撮れば、画像上の座標でも床面の座標でも同じ点数になる',
     (truth) => {
       expect(score(truth, 'image').total).toBeCloseTo(score(truth, 'floor').total, 3)

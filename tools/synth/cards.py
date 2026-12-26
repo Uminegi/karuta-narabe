@@ -8,7 +8,8 @@ from PIL import Image
 
 CARD_W, CARD_H = 500, 700  # 札の画像（スキャン）と同じ大きさ。縦横比1.4
 CARD_COUNT = 46
-BORDER = 20  # 白い縁。札の幅の4%
+# 白い縁の幅（上・右・下・左）。実写2枚から見積もった、札の幅の 0.057・0.051・0.040・0.045
+BORDER = (28, 26, 20, 22)
 
 
 def load_real_cards(folder: Path) -> list[tuple[str, np.ndarray]]:
@@ -31,7 +32,8 @@ def make_dummy_cards(seed: int, white_rate: float) -> list[tuple[str, np.ndarray
 
 
 def _dummy_card(rng: np.random.Generator, whitish: bool) -> np.ndarray:
-    w, h = CARD_W - 2 * BORDER, CARD_H - 2 * BORDER
+    top, right, bottom, left = BORDER
+    w, h = CARD_W - left - right, CARD_H - top - bottom
 
     def color(low=20, high=236):
         return tuple(int(c) for c in rng.integers(low, high, 3))
@@ -61,5 +63,5 @@ def _dummy_card(rng: np.random.Generator, whitish: bool) -> np.ndarray:
     # 絵の具のような細かいムラ
     grain = art + rng.normal(0, 4, (h, w, 1))
     card = np.full((CARD_H, CARD_W, 3), 252, np.uint8)
-    card[BORDER:-BORDER, BORDER:-BORDER] = np.clip(grain, 0, 255).astype(np.uint8)
+    card[top:-bottom, left:-right] = np.clip(grain, 0, 255).astype(np.uint8)
     return card

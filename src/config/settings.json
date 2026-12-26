@@ -63,5 +63,31 @@
     "searchAngleDeg": 25,
     "searchContrastRatio": 0.3,
     "maxInferredSides": 1
+  },
+  "correction": {
+    "$comment": {
+      "全体": "斜め補正。札の形（すべて同じ大きさの長方形）だけから、撮影の傾きとレンズを求める。札の並びは使わない。",
+      "enabled": "false にすると、傾きもゆがみも直さず、写真をそのまま真上から見たものとして扱う。",
+      "lensDistortion": "レンズのゆがみも直すか。傾きの補正とは別に切れる。",
+      "maxTiltDeg": "真上からの傾き（度）の上限。超えたら撮り直し。仮の値。合成画像では、平らな床なら45度でも点数の誤差は数点だったが、30度では白い床や触れた札でそろわない画像が増え、床が両端で9mm沈んでいると約70点下がる。",
+      "aspect": "札の縦横比を写真ごとに求めるときの範囲。逆算した推定1.36と、スキャンや実写から見積もった1.40〜1.41を含む。定規で測ったら狭める。",
+      "focalLength35mm / focalTolerance": "スマホの標準カメラの焦点距離の目安（35mm判に換算、mm）と、機種による違いの大きさ（割合）。札の形から決まりにくいときだけ、目安に寄せる。",
+      "distortionTolerance": "レンズのゆがみの、ありそうな大きさ。画像の角が中心へ寄る割合。実写2枚からは約-0.035と見積もったが、座面のたわみの可能性があるので仮の値。",
+      "cornerError": "札の四隅の測定誤差（札の幅 = 1）。0.005は、長辺1600pxに団体戦の12枚を写したときの約0.5px。",
+      "maxShapeError": "補正したあとも札の形がこれより合わなければ撮り直し（札ごとのずれの中央値。札の幅 = 1）。",
+      "minCards": "傾きを求めるのに必要な札の枚数。",
+      "slantedAspect": "斜めに写った札を候補に残すための、画像の上での縦横比の範囲。"
+    },
+    "enabled": true,
+    "lensDistortion": true,
+    "maxTiltDeg": 30,
+    "aspect": [1.33, 1.45],
+    "focalLength35mm": 26,
+    "focalTolerance": 0.12,
+    "distortionTolerance": 0.05,
+    "cornerError": 0.005,
+    "maxShapeError": 0.02,
+    "minCards": 6,
+    "slantedAspect": [0.85, 1.8]
   }
 }

@@ -13,7 +13,10 @@ const HELP = `写真から札を検出し、枠を重ねた画像を書き出す
   使い方: npm run photos -- [写真かフォルダ…] [オプション]
   --mode team|individual  団体戦（初期値）か個人戦
   --out private/detected  出力先。private/ の中に限る
-  --long-side 1600        検出の前に縮める長辺`
+  --long-side 1600        検出の前に縮める長辺
+  --max-tilt 30           撮り直しにする傾き（度）
+  --no-lens               レンズのゆがみは直さない
+  --no-correction         傾きもゆがみも直さない`
 
 /** 青: 外側の縁で検出 / 緑: 一部の辺を推測 / 橙: 探し直して検出 / 灰: 相手の札など、除いた札 */
 const COLORS = { edge: '#0057ff', frame: '#00a040', search: '#ff7a00', other: '#808080' }
@@ -26,6 +29,9 @@ export async function main(argv: string[]) {
       help: { type: 'boolean' },
       mode: { type: 'string', default: 'team' },
       out: { type: 'string', default: join(PRIVATE, 'detected') },
+      'max-tilt': { type: 'string', default: String(settings.correction.maxTiltDeg) },
+      'no-lens': { type: 'boolean', default: false },
+      'no-correction': { type: 'boolean', default: false },
       'long-side': { type: 'string', default: String(settings.detection.longSide) },
     },
   })
@@ -51,11 +57,19 @@ export async function main(argv: string[]) {
 
   mkdirSync(out, { recursive: true })
   const cv = await loadCv()
-  const detection = { ...settings.detection, longSide: Number(values['long-side']) }
+  const options = {
+    detection: { ...settings.detection, longSide: Number(values['long-side']) },
+    correction: {
+      ...settings.correction,
+      enabled: !values['no-correction'],
+      maxTiltDeg: Number(values['max-tilt']),
+      lensDistortion: settings.correction.lensDistortion && !values['no-lens'],
+    },
+  }
   for (const photo of photos) {
     const image = await readImage(photo)
     const started = performance.now()
-    const result = detectCards(cv, image, rows, detection)
+    const result = detectCards(cv, image, rows, options)
     const milliseconds = Math.round(performance.now() - started)
     // 拡張子だけが違う写真を上書きしないよう、元の拡張子も名前に残す
     const name = `${basename(photo, extname(photo))}-${extname(photo).slice(1).toLowerCase()}`
@@ -72,16 +86,21 @@ export async function main(argv: string[]) {
 }
 
 function summary(result: DetectionResult, rows: readonly number[]): string {
-  if (!result.ok) return `撮り直し ${result.reason} 段ごとの枚数=${result.rowCounts.join(',') || 'なし'}`
+  const c = result.correction
+  const camera = c
+    ? `傾き${c.tiltDeg.toFixed(1)}度 ゆがみ${(100 * c.distortion).toFixed(1)}% 焦点距離${c.focalLength35mm.toFixed(0)}mm 縦横比${c.aspect.toFixed(3)}${c.aspectAtLimit ? '（範囲の端）' : ''} 形のずれ${c.shapeError.toFixed(4)}`
+    : '補正なし'
+  if (!result.ok) return `撮り直し ${result.reason} 段ごとの枚数=${result.rowCounts.join(',') || 'なし'} ${camera}`
   const count = (source: string) => result.cards.filter((card) => card.source === source).length
   const { points } = scoreLayout(
-    { cards: result.cards, rows, elapsedSeconds: settings.time.baseSeconds },
+    { cards: result.cards.map((card) => ({ corners: card.floor })), rows, elapsedSeconds: settings.time.baseSeconds },
     settings,
   )
   return [
     `${result.cards.length}枚（縁${count('edge')} 推測${count('frame')} 探し直し${count('search')}）`,
     `除いた札${result.others.length}`,
-    `位置${points.position.toFixed(0)}点 向き${points.direction.toFixed(0)}点 ※斜め補正なし`,
+    `位置${points.position.toFixed(0)}点 向き${points.direction.toFixed(0)}点`,
+    camera,
   ].join(' ')
 }
 

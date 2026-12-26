@@ -40,11 +40,26 @@ export interface DetectionSettings {
   maxInferredSides: number
 }
 
+export interface CorrectionSettings {
+  enabled: boolean
+  lensDistortion: boolean
+  maxTiltDeg: number
+  aspect: [number, number]
+  focalLength35mm: number
+  focalTolerance: number
+  distortionTolerance: number
+  cornerError: number
+  maxShapeError: number
+  minCards: number
+  slantedAspect: [number, number]
+}
+
 export interface Settings {
   basePoints: number
   neatness: { position: DeviationSettings; direction: DeviationSettings }
   time: TimeSettings
   detection: DetectionSettings
+  correction: CorrectionSettings
 }
 
 /** 手で書き換えるファイルなので、書き間違いは採点の前にどの項目か分かる形で知らせる */
@@ -73,6 +88,11 @@ export function parseSettings(source: unknown): Settings {
     const [low, high, ...rest] = list(path)
     check(high !== undefined && rest.length === 0 && low! < high, `${path} は [下限, 上限] にしてください`)
     return [low!, high!]
+  }
+  const flag = (path: string): boolean => {
+    const value = at(path)
+    check(typeof value === 'boolean', `${path} は true か false にしてください`)
+    return value as boolean
   }
   const deviation = (path: string): DeviationSettings => {
     const result = {
@@ -126,6 +146,19 @@ export function parseSettings(source: unknown): Settings {
       searchAngleDeg: positive('detection.searchAngleDeg'),
       searchContrastRatio: positive('detection.searchContrastRatio'),
       maxInferredSides: number('detection.maxInferredSides'),
+    },
+    correction: {
+      enabled: flag('correction.enabled'),
+      lensDistortion: flag('correction.lensDistortion'),
+      maxTiltDeg: positive('correction.maxTiltDeg'),
+      aspect: range('correction.aspect'),
+      focalLength35mm: positive('correction.focalLength35mm'),
+      focalTolerance: positive('correction.focalTolerance'),
+      distortionTolerance: positive('correction.distortionTolerance'),
+      cornerError: positive('correction.cornerError'),
+      maxShapeError: positive('correction.maxShapeError'),
+      minCards: number('correction.minCards', 3),
+      slantedAspect: range('correction.slantedAspect'),
     },
   }
 }

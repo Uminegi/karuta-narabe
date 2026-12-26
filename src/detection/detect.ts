@@ -1,288 +1,222 @@
-import type { DetectionSettings } from '../config/settings'
-import { findCandidates, type Cv, type InputImage } from './candidates'
-import { cornersFromLines, findEdges, rectLines, type ColorImage, type Polarity } from './edges'
-import { median, overlapArea, rectCorners, rectFromCorners, type Corners, type Line, type Rect } from './geometry'
-import { groupIntoRows, takeOwnRows, type Row } from './rows'
-import { isRectangular, sameSize, searchCard, type CardLook, type Size } from './search'
+import type { Settings } from '../config/settings'
+import type { Point } from '../scoring/cards'
+import { findCandidates, flatten, shrinkPhoto, type Cv, type FlatView, type InputImage } from './candidates'
+import { fitCamera, focalLength35mm, project, tiltDeg, unproject, type Camera, type CameraFit } from './camera'
+import type { ColorImage } from './edges'
+import { detectFlat, snapToEdges, type FlatCard, type FlatFailure, type FlatResult, type Quad } from './flat'
+import { median, rectFromCorners, type Corners } from './geometry'
 
-export interface DetectedCard {
-  /** 入力画像の座標（画素の中心が整数）。左上・右上・右下・左下 */
-  corners: Corners
-  /** edge: 外側の縁 / frame: 絵の枠から広げた / search: 探し直した */
-  source: 'edge' | 'frame' | 'search'
-  /** 縁が見えず、絵の枠や向かい合う辺から決めた辺の数 */
-  inferredSides: number
+export interface DetectedCard extends FlatCard {
+  /** 真上から見た床面の座標（札の幅がおよそ1）。採点にはこちらを渡す */
+  floor: Corners
 }
 
 export type FailureReason =
-  /** 札らしい四角形がほとんどない */
-  | 'noCards'
-  /** 自陣の段がそろわない */
-  | 'rowsNotFound'
-  /** 自陣の段の枚数が合わない */
-  | 'countMismatch'
+  | FlatFailure
+  /** 傾きすぎている */
+  | 'tooTilted'
+  /** 補正しても、札が同じ大きさの長方形にならない */
+  | 'shapeMismatch'
+
+/** 写真から求めた撮り方。確認用 */
+export interface Correction {
+  tiltDeg: number
+  distortion: number
+  focalLength35mm: number
+  aspect: number
+  aspectAtLimit: boolean
+  /** 補正したあとの、札の形のずれの中央値（札の幅 = 1） */
+  shapeError: number
+}
 
 export type DetectionResult = {
   /** 自陣から除いた札（相手の札など）。確認用 */
   others: Corners[]
+  /** 斜め補正を切っているか、札が足りず傾きを求められなければ null */
+  correction: Correction | null
 } & (
   | { ok: true; cards: DetectedCard[] }
   /** 撮り直しを求める。cards は見つかった分だけ */
   | { ok: false; reason: FailureReason; cards: DetectedCard[]; rowCounts: number[] }
 )
 
-interface Quad extends Rect {
-  corners: Corners
-  /** 4辺のうち、一番はっきりしない辺の差 */
-  contrast: number
-}
+const MAX_ROUNDS = 4
 
-interface Card extends Rect {
-  corners: Corners
-  source: DetectedCard['source']
-  inferredSides: number
-  contrast: number
-}
-
-/** 真上から撮った画像から、自陣の札の四隅を求める。rows は段の構成（上の段からの枚数） */
+/** 写真から、自陣の札の四隅を求める。rows は段の構成（上の段からの枚数） */
 export function detectCards(
   cv: Cv,
   input: InputImage,
   rows: readonly number[],
-  settings: DetectionSettings,
+  { detection, correction }: Pick<Settings, 'detection' | 'correction'>,
 ): DetectionResult {
-  const { color, candidates } = findCandidates(cv, input, settings)
-  const scale = color.width / input.width
-  const toInput = (corners: Corners) =>
-    corners.map((p) => ({ x: (p.x + 0.5) / scale - 0.5, y: (p.y + 0.5) / scale - 0.5 })) as Corners
-  const output = (card: Card): DetectedCard => ({
-    corners: toInput(card.corners),
-    source: card.source,
-    inferredSides: card.inferredSides,
-  })
-
-  const outlines = snapToEdges(color, candidates, 'insideBright', settings)
-  const frames = snapToEdges(color, candidates, 'outsideBright', settings)
-  const { cards, look } = chooseCards(color, outlines, frames, settings)
-  if (!look || cards.length < 4) {
-    return { ok: false, reason: 'noCards', cards: cards.map(output), rowCounts: [], others: [] }
+  const map = (corners: Corners, f: (p: Point) => Point) => corners.map(f) as Corners
+  if (!correction.enabled) {
+    const flat = detectFlat(cv, input, rows, detection)
+    return { ...flat, cards: flat.cards.map((card) => ({ ...card, floor: card.corners })), correction: null }
   }
 
-  const { size } = look
-  const grouped = groupIntoRows(cards, size.w, size.h)
-  const own = takeOwnRows(grouped, rows, size.h, settings.minRowFraction)
-  if (!own) {
-    const rowCounts = grouped.rows.map((row) => row.cards.length)
-    return { ok: false, reason: 'rowsNotFound', cards: [], rowCounts, others: cards.map((c) => toInput(c.corners)) }
-  }
+  const photo = shrinkPhoto(cv, input, detection.longSide)
+  const scale = photo.width / input.width
+  const fit = (cards: Corners[]) => fitCamera(cards, photo, correction)
+  const { color, candidates } = findCandidates(cv, input, detection, correction)
+  const slanted = similarNeighbors(snapToEdges(color, candidates, 'insideBright', detection))
 
-  fillVacancies(color, own, cards, grouped.angle, rows, look, settings)
-  removeIsolated(own, rows, grouped.angle, size)
-
-  const mine = own.flatMap((row) => row.cards)
-  const others = cards.filter((card) => !mine.includes(card)).map((card) => toInput(card.corners))
-  const rowCounts = own.map((row) => row.cards.length)
-  if (rowCounts.some((count, i) => count !== rows[i])) {
-    return { ok: false, reason: 'countMismatch', cards: mine.map(output), rowCounts, others }
-  }
-  return { ok: true, cards: mine.map(output), others }
-}
-
-/** 候補の4辺を、近くの縁に合わせ直す。4辺とも縁に乗らないものは捨てる */
-function snapToEdges(
-  image: ColorImage,
-  candidates: Rect[],
-  polarity: Polarity,
-  settings: DetectionSettings,
-): Quad[] {
-  const quads: Quad[] = []
-  const seen: Rect[] = []
-  const same = (a: Rect, b: Rect, limit: number) =>
-    Math.hypot(a.x - b.x, a.y - b.y) < limit &&
-    Math.abs(a.w - b.w) < limit &&
-    Math.abs(a.h - b.h) < limit &&
-    Math.abs(a.angle - b.angle) < 0.02
-  for (const candidate of candidates) {
-    if (seen.some((rect) => same(rect, candidate, 1))) continue
-    seen.push(candidate)
-    let corners = rectCorners(candidate)
-    let contrast = 0
-    for (const range of [settings.snapRange * candidate.w, 0.6 * settings.snapRange * candidate.w]) {
-      const edges = findEdges(image, corners, Math.max(range, 1.5), settings.minContrast, polarity)
-      if (edges.some((edge) => !edge)) {
-        contrast = 0
-        break
+  /** 傾きを仮定して真上から見た画像に直し、見つかった札で傾きを求め直すのを、変わらなくなるまで繰り返す */
+  const refine = (start: { fit: CameraFit | null; cards: Corners[] }) => {
+    let { fit: current, cards: known } = start
+    for (let round = 1; ; round++) {
+      const { result, toPhoto } = current
+        ? detectThrough(cv, photo, current.camera, known, rows, { detection })
+        : { result: detectFlat(cv, asInput(photo), rows, detection), toPhoto: (p: Point) => p }
+      const seen: FlatResult = {
+        ...result,
+        cards: result.cards.map((card) => ({ ...card, corners: map(card.corners, toPhoto) })),
+        others: result.others.map((corners) => map(corners, toPhoto)),
       }
-      corners = cornersFromLines(edges.map((edge) => edge!.line) as [Line, Line, Line, Line])
-      contrast = Math.min(...edges.map((edge) => edge!.contrast))
+      // 縁が見えた札だけで求め直す。形のそろわない札は、fitCamera が重みを下げる
+      const measured = [...seen.cards.filter((card) => card.inferredSides === 0).map((card) => card.corners), ...seen.others]
+      const next = fit(measured)
+      const settled = !next || (current && movement(current.camera, next.camera, measured) < 0.01)
+      if (settled || round === MAX_ROUNDS) return { seen, fit: next ?? current }
+      current = next
+      known = measured
     }
-    if (contrast === 0 || !isRectangular(corners)) continue
-    // 画像の端で切れている札は使わない
-    if (corners.some((p) => p.x < 1 || p.y < 1 || p.x > image.width - 2 || p.y > image.height - 2)) continue
-    const quad = { ...rectFromCorners(corners), corners, contrast }
-    const twin = quads.find((other) => same(other, quad, 1.2))
-    if (!twin) quads.push(quad)
-    else if (quad.contrast > twin.contrast) Object.assign(twin, quad)
   }
-  return quads
+
+  const first = fit(slanted)
+  let best = refine({ fit: first, cards: slanted })
+  // 斜めの札からうまく始められなかったときは、傾いていないものとして始めてみる
+  if (!best.seen.ok && first) {
+    const upright = refine({ fit: null, cards: [] })
+    if (upright.seen.ok || upright.seen.cards.length > best.seen.cards.length) best = upright
+  }
+
+  const { seen } = best
+  const camera = best.fit?.camera
+  const toInput = (p: Point) => ({ x: (p.x + 0.5) / scale - 0.5, y: (p.y + 0.5) / scale - 0.5 })
+  const cards = seen.cards.map((card) => ({
+    ...card,
+    corners: map(card.corners, toInput),
+    floor: camera ? map(card.corners, (p) => unproject(camera, p)) : card.corners,
+  }))
+  const others = seen.others.map((corners) => map(corners, toInput))
+  const found: Correction | null = best.fit && {
+    tiltDeg: tiltDeg(best.fit.camera),
+    distortion: best.fit.camera.distortion,
+    focalLength35mm: focalLength35mm(best.fit.camera),
+    aspect: best.fit.camera.aspect,
+    aspectAtLimit: best.fit.aspectAtLimit,
+    shapeError: median(best.fit.errors),
+  }
+  const fail = (reason: FailureReason, rowCounts: number[]): DetectionResult => ({
+    ok: false,
+    reason,
+    cards,
+    rowCounts,
+    others,
+    correction: found,
+  })
+  if (found && found.tiltDeg > correction.maxTiltDeg) return fail('tooTilted', seen.ok ? [...rows] : seen.rowCounts)
+  if (!seen.ok) return fail(seen.reason, seen.rowCounts)
+  if (!found || found.shapeError > correction.maxShapeError) return fail('shapeMismatch', [...rows])
+  return { ok: true, cards, others, correction: found }
 }
 
-/** 一番多くの場所でそろっている大きさ */
-function commonSize(quads: Quad[], tolerance: number): Size | null {
-  let members: Quad[] = []
-  let most = 0
-  for (const quad of quads) {
-    const alike = quads.filter((other) => sameSize(other, quad, tolerance))
-    const places: Quad[] = []
-    for (const other of alike) {
-      if (!places.some((p) => Math.hypot(p.x - other.x, p.y - other.y) < 0.25 * quad.w)) places.push(other)
-    }
-    if (places.length > most) {
-      most = places.length
-      members = alike
-    }
+function asInput(photo: ColorImage): InputImage {
+  const data = new Uint8Array(photo.width * photo.height * 4)
+  for (let i = 0, j = 0; j < data.length; i += 3, j += 4) {
+    data[j] = photo.data[i]!
+    data[j + 1] = photo.data[i + 1]!
+    data[j + 2] = photo.data[i + 2]!
+    data[j + 3] = 255
   }
-  if (most < 3) return null
-  return { w: median(members.map((quad) => quad.w)), h: median(members.map((quad) => quad.h)) }
+  return { data, width: photo.width, height: photo.height }
+}
+
+/** 真上から見た画像に直して検出する。結果の座標は toPhoto で写真に戻す */
+function detectThrough(
+  cv: Cv,
+  photo: ColorImage,
+  camera: Camera,
+  known: Corners[],
+  rows: readonly number[],
+  { detection }: Pick<Settings, 'detection'>,
+) {
+  // 見つけた札の周りに、まだ見つかっていない札の分の余白をとる。写真に写っていない範囲は除く
+  const bounds = (points: Point[]) => ({
+    left: Math.min(...points.map((p) => p.x)),
+    top: Math.min(...points.map((p) => p.y)),
+    right: Math.max(...points.map((p) => p.x)),
+    bottom: Math.max(...points.map((p) => p.y)),
+  })
+  const cards = bounds(known.flat().map((p) => unproject(camera, p)))
+  const w = photo.width - 1
+  const h = photo.height - 1
+  const edge = [0, 0.25, 0.5, 0.75, 1].flatMap((t) => [
+    { x: t * w, y: 0 },
+    { x: t * w, y: h },
+    { x: 0, y: t * h },
+    { x: w, y: t * h },
+  ])
+  const view = bounds(edge.map((p) => unproject(camera, p)))
+  const margin = 4
+  const area = {
+    left: Math.max(cards.left - margin, view.left),
+    top: Math.max(cards.top - margin, view.top),
+    right: Math.min(cards.right + margin, view.right),
+    bottom: Math.min(cards.bottom + margin, view.bottom),
+  }
+  const pixels = median(known.map((corners) => rectFromCorners(corners).w))
+  const scale = Math.min(pixels, detection.longSide / Math.max(area.right - area.left, area.bottom - area.top))
+  const flat: FlatView = flatten(cv, photo, camera, area, scale)
+  const toPhoto = (p: Point) => project(camera, { x: flat.origin.x + p.x / scale, y: flat.origin.y + p.y / scale })
+  return { result: detectFlat(cv, flat.image, rows, detection), toPhoto }
+}
+
+/** 2つの補正の結果の違い。札の中心が、周りの札に対して最大でどれだけ動くか（札の幅 = 1） */
+function movement(a: Camera, b: Camera, cards: Corners[]): number {
+  return Math.max(
+    ...cards.flat().map((p) => {
+      const q = project(a, unproject(b, p))
+      return Math.hypot(q.x - p.x, q.y - p.y)
+    }),
+  ) / median(cards.map((corners) => rectFromCorners(corners).w))
 }
 
 /**
- * 札の大きさを決め、札ごとに候補を1つずつ選ぶ。
- * 選ぶ基準は大きさと縁のはっきりさだけで、並びのきれいさは見ない。
+ * 近くの札と大きさのそろう四角形の、一番大きなまとまりを選ぶ。
+ * 斜めの写真では遠い札ほど小さく写るので、大きさは画像全体ではなく隣どうしで比べる。
  */
-function chooseCards(
-  image: ColorImage,
-  outlines: Quad[],
-  frames: Quad[],
-  settings: DetectionSettings,
-): { cards: Card[]; look: CardLook | null } {
-  const { sizeTolerance } = settings
-  const size = commonSize(outlines, sizeTolerance)
-  if (!size) return { cards: [], look: null }
-  const wholes = outlines.filter((quad) => sameSize(quad, size, sizeTolerance))
+function similarNeighbors(quads: Quad[]): Corners[] {
+  const alike = (a: Quad, b: Quad) =>
+    Math.hypot(a.x - b.x, a.y - b.y) < 2.5 * Math.max(a.w, b.w) &&
+    Math.abs(Math.log(a.w / b.w)) < 0.1 &&
+    Math.abs(Math.log(a.h / b.h)) < 0.15
+  const samePlace = (a: Quad, b: Quad) => Math.hypot(a.x - b.x, a.y - b.y) < 0.3 * a.w
+  // 同じ場所に四角形がいくつもあれば、縁のはっきりしたものを使う
+  const distinct = (group: Quad[]) =>
+    [...group]
+      .sort((a, b) => b.contrast - a.contrast)
+      .reduce<Quad[]>((kept, quad) => (kept.some((other) => samePlace(other, quad)) ? kept : [...kept, quad]), [])
 
-  // 外側の縁と絵の枠の両方が見つかった札から、縁の幅を測る
-  const borders = wholes.flatMap((whole) =>
-    frames
-      .filter((frame) => Math.hypot(frame.x - whole.x, frame.y - whole.y) < 0.05 * size.w)
-      .map((frame) => ({ w: (whole.w - frame.w) / 2, h: (whole.h - frame.h) / 2 }))
-      .filter(({ w, h }) => w > 0 && h > 0 && w < 0.1 * size.w && h < 0.1 * size.w),
-  )
-  const border =
-    borders.length >= 3
-      ? { w: median(borders.map(({ w }) => w)), h: median(borders.map(({ h }) => h)) }
-      : null
-  const frameSize = border && { w: size.w - 2 * border.w, h: size.h - 2 * border.h }
-
-  // 外側の縁が見つかったものを先に、同じなら縁のはっきりしたものを先に採る
-  const byContrast = (a: Quad, b: Quad) => b.contrast - a.contrast
-  const cards: Card[] = wholes.sort(byContrast).map((quad) => ({ ...quad, source: 'edge', inferredSides: 0 }))
-  if (border && frameSize) {
-    for (const frame of frames.filter((quad) => sameSize(quad, frameSize, sizeTolerance)).sort(byContrast)) {
-      cards.push(expandFrame(image, frame, border, settings))
+  let best: Quad[] = []
+  const left = new Set(quads)
+  while (left.size > 0) {
+    const group: Quad[] = []
+    const queue = [left.values().next().value!]
+    left.delete(queue[0]!)
+    while (queue.length > 0) {
+      const quad = queue.pop()!
+      group.push(quad)
+      for (const other of left) {
+        if (alike(quad, other)) {
+          left.delete(other)
+          queue.push(other)
+        }
+      }
     }
+    const places = distinct(group)
+    if (places.length > best.length) best = places
   }
-  const kept: Card[] = []
-  for (const card of cards) {
-    const taken = kept.some((other) => overlapArea(card.corners, other.corners) > settings.maxOverlap * size.w * size.h)
-    if (!taken) kept.push(card)
-  }
-  return { cards: kept, look: { size, border, contrast: median(wholes.map((quad) => quad.contrast)) } }
-}
-
-/** 絵の枠を縁の幅だけ広げる。広げた先に外側の縁が見えれば、そこに合わせる */
-function expandFrame(image: ColorImage, frame: Quad, border: Size, settings: DetectionSettings): Card {
-  const expanded = { ...frame, w: frame.w + 2 * border.w, h: frame.h + 2 * border.h }
-  const range = Math.max(1, 0.6 * Math.min(border.w, border.h))
-  const edges = findEdges(image, rectCorners(expanded), range, settings.minContrastRetry, 'insideBright')
-  const corners = cornersFromLines(
-    rectLines(expanded).map((line, i) => edges[i]?.line ?? line) as [Line, Line, Line, Line],
-  )
-  const inferredSides = edges.filter((edge) => !edge).length
-  return {
-    ...rectFromCorners(corners),
-    corners,
-    contrast: frame.contrast,
-    source: inferredSides > 0 ? 'frame' : 'edge',
-    inferredSides,
-  }
-}
-
-/** 枚数の足りない段で、型紙から見当を付けた空き場所を探し直す */
-function fillVacancies(
-  image: ColorImage,
-  own: Row<Card>[],
-  cards: Card[],
-  angle: number,
-  rows: readonly number[],
-  look: CardLook,
-  settings: DetectionSettings,
-) {
-  if (own.every((row, i) => row.cards.length >= rows[i]!)) return
-  const cos = Math.cos(angle)
-  const sin = Math.sin(angle)
-  const along = (card: Rect) => card.x * cos + card.y * sin
-  const across = (card: Rect) => card.y * cos - card.x * sin
-
-  const gaps = own.flatMap(({ cards: row }) => row.slice(1).map((card, i) => along(card) - along(row[i]!)))
-  const adjacent = gaps.filter((gap) => gap < 1.7 * look.size.w)
-  if (adjacent.length === 0) return
-  const pitch = median(adjacent)
-
-  // 札を列に割り当てる。隙間のばらつきが積み重なるので、隣の札から数える
-  const origin = along(own[0]!.cards[0]!)
-  const lines = own.map(({ cards: row }) => {
-    let col = Math.round((along(row[0]!) - origin) / pitch)
-    return row.map((card, i) => {
-      if (i > 0) col += Math.max(1, Math.round((along(card) - along(row[i - 1]!)) / pitch))
-      return { col, u: along(card), v: across(card) }
-    })
-  })
-  const used = lines.flat().map(({ col }) => col)
-  const columns = Math.max(...rows)
-  const first = Math.max(...used) - columns + 1
-  const last = Math.min(...used) + columns - 1
-
-  own.forEach((row, i) => {
-    const line = lines[i]!
-    const v = median(line.map((place) => place.v))
-    const vacancies: { x: number; y: number; angle: number }[] = []
-    for (let col = first; col <= last; col++) {
-      if (line.some((place) => place.col === col)) continue
-      const near = line.reduce((a, b) => (Math.abs(b.col - col) < Math.abs(a.col - col) ? b : a))
-      const u = near.u + (col - near.col) * pitch
-      vacancies.push({ x: u * cos - v * sin, y: u * sin + v * cos, angle })
-    }
-    // 空き場所をすべて調べ、縁のはっきりしたものから採る。段の端の空きは、札のない場所かもしれない
-    const search = (around: (typeof vacancies)[number]) => searchCard(image, around, look, cards, settings)
-    let found = vacancies.map((around) => ({ around, result: search(around) }))
-    while (row.cards.length < rows[i]!) {
-      found = found.filter(({ result }) => result)
-      if (found.length === 0) break
-      const { score, ...best } = found.reduce((a, b) => (b.result!.score > a.result!.score ? b : a)).result!
-      // 採った札と重なる結果は、その札を除いて探し直す
-      found = found.filter(({ result }) => result!.corners !== best.corners)
-      const card: Card = { ...rectFromCorners(best.corners), ...best, source: 'search', contrast: score }
-      cards.push(card)
-      row.cards.push(card)
-      found = found.map((other) =>
-        overlapArea(other.result!.corners, best.corners) > 0 ? { ...other, result: search(other.around) } : other,
-      )
-    }
-    row.cards.sort((a, b) => along(a) - along(b))
-  })
-}
-
-/** 枚数の余った段から、段の端で大きく離れているものを、札ではないとみなして取り除く */
-function removeIsolated(own: Row<Card>[], rows: readonly number[], angle: number, size: Size) {
-  const along = (card: Rect) => card.x * Math.cos(angle) + card.y * Math.sin(angle)
-  own.forEach((row, i) => {
-    const far = (a: Card, b: Card) => along(b) - along(a) > 2.5 * size.w
-    while (row.cards.length > rows[i]!) {
-      const { cards } = row
-      if (far(cards[0]!, cards[1]!)) cards.shift()
-      else if (far(cards.at(-2)!, cards.at(-1)!)) cards.pop()
-      else break
-    }
-  })
+  return best.map((quad) => quad.corners)
 }

@@ -25,9 +25,38 @@ def apply(matrix: np.ndarray, points: np.ndarray) -> np.ndarray:
     return cv2.perspectiveTransform(np.asarray(points, float).reshape(-1, 1, 2), matrix).reshape(-1, 2)
 
 
+def distort(points: np.ndarray, args) -> np.ndarray:
+    """レンズのゆがみ。画像の中心からの距離 r を r(1 + k(r/R)^2) にする。R は中心から角までの距離"""
+    center = np.array([(args.width - 1) / 2, (args.height - 1) / 2])
+    v = np.asarray(points, float) - center
+    r2 = (v**2).sum(axis=-1, keepdims=True) / (args.width**2 + args.height**2) * 4
+    return center + v * (1 + args.lens_distortion * r2)
+
+
+def undistort(points: np.ndarray, args) -> np.ndarray:
+    center = np.array([(args.width - 1) / 2, (args.height - 1) / 2])
+    target = np.asarray(points, float) - center
+    v = target
+    for _ in range(12):
+        r2 = (v**2).sum(axis=-1, keepdims=True) / (args.width**2 + args.height**2) * 4
+        v = target / (1 + args.lens_distortion * r2)
+    return center + v
+
+
+def take_photo(canvas: np.ndarray, to_image: np.ndarray, to_canvas: np.ndarray, args) -> np.ndarray:
+    size = (args.width, args.height)
+    warp = to_image @ np.linalg.inv(to_canvas)
+    if args.lens_distortion == 0:
+        return cv2.warpPerspective(canvas, warp, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    pixels = np.stack(np.meshgrid(np.arange(args.width), np.arange(args.height)), axis=-1)
+    source = apply(np.linalg.inv(warp), undistort(pixels, args)).reshape(args.height, args.width, 2).astype(np.float32)
+    return cv2.remap(canvas, source, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
 def camera_homography(corners: np.ndarray, args, top: float | None = None) -> np.ndarray:
     """床面の座標から画像の座標（画素の中心が整数）への変換。並び全体が fill の割合に収まる距離から撮る。
-    top を渡すと、並びの中央でその高さ（床面の y）が画像の上端に来るように、写る範囲をずらす"""
+    top を渡すと、並びの中央でその高さ（床面の y）が画像の上端に来るように、カメラを手前へ動かす。
+    撮った画像をずらすと、端を切り取った写真と同じになり、レンズの中心が画像の中心から外れてしまう"""
     w, h = args.width, args.height
     focal = max(w, h) / 2 / np.tan(np.deg2rad(HFOV_DEG / 2))
     intrinsics = np.array([[focal, 0, (w - 1) / 2], [0, focal, (h - 1) / 2], [0, 0, 1]])
@@ -44,8 +73,8 @@ def camera_homography(corners: np.ndarray, args, top: float | None = None) -> np
     middle = (corners.min(axis=0) + corners.max(axis=0)) / 2
     limit = np.array([w, h]) * args.fill / 2
 
-    def homography(distance: float) -> np.ndarray:
-        extrinsics = np.column_stack([pose[:, 0], pose[:, 1], [0, 0, distance]])
+    def homography(distance: float, down: float = 0) -> np.ndarray:
+        extrinsics = np.column_stack([pose[:, 0], pose[:, 1], [0, down, distance]])
         return intrinsics @ extrinsics @ translate(*-middle)
 
     near = float(np.abs(corners - middle).max()) * np.sqrt(2)  # これより近いと、札がカメラの後ろに回りうる
@@ -56,14 +85,20 @@ def camera_homography(corners: np.ndarray, args, top: float | None = None) -> np
         near, far = (near, distance) if (offset <= limit).all() else (distance, far)
     matrix = homography(far)
     if top is not None:
-        matrix = translate(0, -apply(matrix, [[middle[0], top]])[0, 1]) @ matrix
+        edge = pose[:, 1] * (top - middle[1])
+        while True:
+            down = -(h - 1) / 2 * (edge[2] + far) / focal - edge[1]
+            matrix = homography(far, down)
+            if apply(matrix, corners)[:, 1].max() < h - 1:
+                break
+            far *= 1.02  # 手前の札が画像の下にはみ出すので、離れて撮る
     return matrix / matrix[2, 2]
 
 
 def render_floor(placements: list[Placement], images: list[np.ndarray], to_image: np.ndarray, args, rng_for):
     """真上から見た床と札の絵、札のある場所のマスク、床面の座標からこの絵への変換を返す"""
     w, h = args.width, args.height
-    view = apply(np.linalg.inv(to_image), [[-1, -1], [w, -1], [w, h], [-1, h]])
+    view = apply(np.linalg.inv(to_image), undistort([[-1, -1], [w, -1], [w, h], [-1, h]], args))
     low = view.min(axis=0) - 0.2
     size = view.max(axis=0) + 0.2 - low
 
